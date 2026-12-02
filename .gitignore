@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Per-user settings written by the labeler
+jeol_labeler_settings.json
+
+# Lab data and outputs: keep out of the repository
+labeled_images/
+*.xlsx
+*.xls
+*.xlsm
+*.tif
+*.tiff
+*.bmp
+*.png
+*.jpg
+*.jpeg
+*.MDB
+*.mdb
