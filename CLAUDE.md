@@ -1,6 +1,6 @@
 # JEOL image labeler
 
-Single-file Python tool (`jeol_labeler_easy.py`) used in a geology lab to label JEOL
+Single-file Python tool (`jeol_labeler.py`) used in a geology lab to label JEOL
 electron-microprobe images with analysis points from a JEOL Excel export. The users
 run it by double-clicking on a Windows lab machine (Python 3.14 from python.org, no
 admin rights, data in Dropbox). They are not programmers: everything they need is
@@ -8,10 +8,11 @@ in the pickers, the printed summary and the settings block at the top of the fil
 
 ## Layout
 
-- `jeol_labeler_easy.py`: the tool. Keep it a single self-contained file; users copy
+- `jeol_labeler.py`: the tool. Keep it a single self-contained file; users copy
   it around by itself.
 - `convert_bmp_to_tif.py`: standalone helper.
-- `original/`: the script this was rewritten from. Reference only; don't edit.
+- The original script it was rewritten from is only in git history (commit `6f2722b`,
+  `original/`); README "Changes from the original script" lists what was fixed.
 - `tests/test_labeler.py`: pytest suite that builds fake JEOL images, `.txt`
   metadata and Excel exports in `tmp_path`.
 
@@ -38,7 +39,7 @@ in the pickers, the printed summary and the settings block at the top of the fil
 ## Conventions
 
 - Bump `__version__` and the "Version x.y.z" line, and add a VERSION HISTORY entry at
-  the top of `jeol_labeler_easy.py`, for every user-visible change. Users report
+  the top of `jeol_labeler.py`, for every user-visible change. Users report
   problems with screenshots that show the version on the first line.
 - Messages printed for users should say what happened and what to do, in plain
   words. One bad image must never stop the batch.
