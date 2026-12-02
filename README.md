@@ -4,25 +4,60 @@ Labels JEOL microprobe images (BSE, SE, CL…) with the analysis points from a J
 data export, so each spot shows up on the image with its name and a scale bar.
 
 **[Download jeol_labeler.py](https://github.com/stephencaver/jeol-labeler/raw/main/jeol_labeler.py)**
-(right-click and choose *Save link as* if it opens as text). That one file is all you
-need; the rest of this repository is tests and notes for developers.
+(right-click and choose *Save link as* / *Download Linked File* if it opens as text).
+That one file is all you need; the rest of this repository is tests and notes for
+developers. It works on Windows and Mac.
 
 ## Using it
+
+Whichever computer you use, the labeler asks for the folder of images, then the Excel
+export. The first run installs the packages it needs (pandas, matplotlib, openpyxl),
+which takes a minute and needs the internet. Labeled images are saved in a
+`labeled_images` folder inside the image folder, which opens when it's done, and the
+window prints a summary of every image.
+
+### Windows
 
 1. Install Python from [python.org](https://www.python.org/downloads/) if the computer
    doesn't have it. On a lab machine without admin rights, uncheck **Use admin
    privileges** and check **Add python.exe to PATH** in the installer.
-2. Double-click **`jeol_labeler.py`** (or open it in IDLE and press F5).
+2. Double-click **`jeol_labeler.py`** (or right-click, *Edit with IDLE*, and press F5).
 3. Pick the folder of images, then the Excel export.
-
-The first run installs the packages it needs (pandas, matplotlib, openpyxl). Labeled
-images are saved in a `labeled_images` folder inside the image folder, and the window
-prints a summary of every image.
 
 From PowerShell you can skip the pickers:
 
 ```powershell
 py jeol_labeler.py "C:\path\to\images" "C:\path\to\data.xlsx"
+```
+
+### Mac
+
+1. Install Python from [python.org](https://www.python.org/downloads/) (the *macOS
+   64-bit universal2 installer*). It needs an administrator password once; on a
+   managed lab Mac, ask whoever looks after it. Don't rely on the `python3` that
+   comes with the Mac or with Homebrew: the first has an old version whose pickers
+   can fail, and the second won't let the labeler install its packages.
+2. If the download ended up named `jeol_labeler.py.txt`, rename it to
+   `jeol_labeler.py`.
+3. Right-click **`jeol_labeler.py`**, choose **Open With > IDLE**, then choose
+   **Run > Run Module** (or press F5, which is fn+F5 on most Mac keyboards).
+4. Pick the folder of images, then the Excel export. On a Mac the picker shows what
+   to choose at the top of the window instead of in its title bar.
+5. If the Mac asks whether Python may access files in Documents, Desktop, Downloads
+   or Dropbox, click **Allow**.
+
+Double-clicking a `.py` file on a Mac opens it as text rather than running it. To run
+it with a double-click instead, right-click it, choose **Get Info**, set **Open with**
+to **Python Launcher** (installed with Python), and click **Change All...**. It then
+runs in a Terminal window.
+
+From Terminal you can skip the pickers. Type `python3 jeol_labeler.py ` with a space at
+the end, then drag the folder and the Excel file from Finder into the window to fill in
+their paths:
+
+```bash
+cd ~/Downloads
+python3 jeol_labeler.py "/Users/me/Dropbox/probe/images" "/Users/me/Dropbox/probe/data.xlsx"
 ```
 
 ## What it expects
@@ -49,7 +84,9 @@ spreadsheet both have a `BSE12`, name the images with the full prefix
 
 ## Settings
 
-At the top of `jeol_labeler.py`:
+At the top of `jeol_labeler.py`. Edit it in IDLE (right-click, *Edit with IDLE* on
+Windows, *Open With > IDLE* on Mac) or Notepad. Avoid TextEdit on a Mac: it can turn
+the `"` quotes into curly ones, which Python won't read.
 
 | Setting | Default | |
 |---|---|---|
@@ -72,6 +109,11 @@ Colors, point size and the rest are in `ImageAnnotatorConfig`.
 | `SKIPPED: no X.txt next to the image` | The JEOL metadata file is missing or named differently. |
 | `can't save … Is it open in a PDF viewer` | Close the earlier output (or wait for Dropbox) and run again. |
 | `didn't match any image name` | Points in the spreadsheet with no image in the folder. |
+| `Couldn't install pandas, …` | The first-run install failed. Check the internet connection and run again; the message gives the command to install them by hand. |
+| `The file pickers need Python from python.org` | Mac only: this Python can't show pickers. Paste or drag in the paths, or install Python from python.org. |
+
+Files whose names start with `.` (such as the `._BSE19.tif` copies a Mac leaves on USB
+sticks) are ignored.
 
 ## Other files
 
@@ -100,9 +142,13 @@ Colors, point size and the rest are in `ImageAnnotatorConfig`.
 ## Development
 
 ```powershell
-py -m pip install -r requirements-dev.txt
-py -m pytest
+py -m pip install -r requirements-dev.txt     # Mac: python3 -m pip ...
+py -m pytest                                  # Mac: python3 -m pytest
 ```
+
+GitHub Actions runs the tests on Windows and macOS with Python 3.14 for every pull
+request. Nothing in the tests opens a window, so the pickers and opening the output
+folder are only checked by hand.
 
 The tests generate their own fake images and spreadsheets; no lab data is needed or
 stored in the repository. The version number and history are at the top of

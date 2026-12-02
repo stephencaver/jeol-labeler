@@ -1,23 +1,32 @@
 """
 JEOL microprobe image labeler
 =============================
-Version 1.7.2 (2026-12-02)
+Version 1.8.0 (2026-12-02)
 
 HOW TO USE
-  Double-click this file (or open it in IDLE and press F5). It will:
+  Windows: double-click this file (or open it in IDLE and press F5).
+  Mac: right-click this file, choose Open With > IDLE, then press F5
+       (or Open With > Python Launcher). Install Python from python.org first.
+  It will:
     1. install any missing Python packages (first run only)
     2. ask for the folder of JEOL images (each image needs its matching .txt file)
     3. ask for the Excel file with SAMPLE, X_POS and Y_POS columns
     4. label every image and save it in a "labeled_images" subfolder
     5. print a summary and open the output folder
 
-  From PowerShell you can also skip the pickers:
+  From PowerShell (Windows) you can also skip the pickers:
     py jeol_labeler.py "C:\\path\\to\\images" "C:\\path\\to\\data.xlsx"
+  or from Terminal (Mac):
+    python3 jeol_labeler.py "/path/to/images" "/path/to/data.xlsx"
 
 The functions ImageAnnotatorConfig, annotate_image and process_images keep
 the names and arguments of the original lab script this was rewritten from.
 
 VERSION HISTORY
+  1.8.0  2026-12-02  Works on Mac: pickers say what to choose, the output folder opens
+                     in Finder, Mac "._" copies of images are ignored. First-run
+                     package install works without admin rights and explains what to
+                     do if it fails instead of closing the window
   1.7.2  2026-12-02  Renamed from jeol_labeler_easy.py to jeol_labeler.py
   1.7.1  2026-12-01  Leader lines only where plain labels would actually overlap a label
                      or point; summary says which images got them
@@ -39,7 +48,7 @@ VERSION HISTORY
                      per-image summary, scale bar fix
 """
 
-__version__ = "1.7.2"
+__version__ = "1.8.0"
 
 import importlib.util
 import json
@@ -47,6 +56,7 @@ import os
 import re
 import subprocess
 import sys
+import sysconfig
 import traceback
 
 # ------------------------------------------------------------------
@@ -71,6 +81,15 @@ IMAGE_EXTENSIONS = [".tif", ".tiff", ".bmp", ".png", ".jpg", ".jpeg"]
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jeol_labeler_settings.json")
 
 
+def _pause():
+    """Keep a double-clicked window open so the messages can be read."""
+    if "--no-pause" not in sys.argv:
+        try:
+            input("\nPress Enter to close...")
+        except EOFError:
+            pass
+
+
 def ensure_packages():
     """Install pandas, matplotlib and openpyxl if they're missing."""
     required = {"pandas": "pandas", "matplotlib": "matplotlib", "openpyxl": "openpyxl"}
@@ -80,11 +99,30 @@ def ensure_packages():
     print("First-time setup: installing " + ", ".join(missing) + " (this takes a minute)...\n")
     cmd = [sys.executable, "-m", "pip", "install", *missing]
     try:
-        subprocess.check_call(cmd)
-    except subprocess.CalledProcessError:
-        # Python installed for all users needs --user without admin rights
-        subprocess.check_call(cmd + ["--user"])
-        import site
+        try:
+            subprocess.check_call(cmd)
+        except subprocess.CalledProcessError:
+            # Python installed for all users needs --user without admin rights
+            subprocess.check_call(cmd + ["--user"])
+    except (subprocess.CalledProcessError, OSError):
+        msg = ("\nCouldn't install " + ", ".join(missing) + " automatically.\n"
+               "Check the internet connection and run this again.")
+        if os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")):
+            msg += ("\nThis Python is managed by another program (Homebrew or similar) and "
+                    "won't let packages be added. Install Python from python.org and use that.")
+        else:
+            msg += ("\nIf it still fails, install them by hand. In "
+                    + ("PowerShell" if os.name == "nt" else "Terminal") + " run:\n  "
+                    + subprocess.list2cmdline(cmd + ["--user"]))
+        if __name__ != "__main__":
+            raise ImportError(msg)
+        print(msg)
+        _pause()
+        sys.exit(1)
+    # pip may have used the per-user folder (it does so by itself when it can't write to
+    # the main one). Python only searches that folder if it existed at startup.
+    import site
+    if site.ENABLE_USER_SITE is not False:
         site.addsitedir(site.getusersitepackages())
     importlib.invalidate_caches()
     print()
@@ -283,7 +321,8 @@ def find_images(image_folder, image_extension=None, meta_extension=".txt"):
 
     by_base = {}
     for f in os.listdir(image_folder):
-        if not os.path.isfile(os.path.join(image_folder, f)):
+        # Hidden files include the "._BSE19.tif" copies a Mac leaves on USB sticks
+        if f.startswith(".") or not os.path.isfile(os.path.join(image_folder, f)):
             continue
         base, ext = os.path.splitext(f)
         if ext.lower() in order:
@@ -723,30 +762,75 @@ def _save_settings(settings):
         pass
 
 
+def clean_typed_path(text):
+    """
+    Tidy a path that was pasted, or dragged into the window: strip spaces and quotes,
+    and on Mac undo Terminal's backslashes ("My\\ Folder" -> "My Folder").
+    """
+    path = text.strip().strip('"').strip("'")
+    if os.name != "nt" and "\\" in path and not os.path.exists(path):
+        path = re.sub(r"\\([ !\"#$&'()*;<>?\[\\\]`{|}~])", r"\1", path)
+    return path
+
+
+def _pick(dialog, title, **options):
+    """Run a tkinter file dialog. Mac dialogs don't show a title, so show it as a message."""
+    print(title + "...")
+    if sys.platform == "darwin":
+        try:
+            return dialog(title=title, message=title, **options)
+        except Exception:  # an old Tk without -message
+            pass
+    return dialog(title=title, **options)
+
+
 def ask_for_inputs(settings):
     """Show folder and file pickers. Falls back to typed paths if there's no GUI."""
     try:
         import tkinter as tk
         from tkinter import filedialog
+        if sys.platform == "darwin" and tk.TkVersion < 8.6:
+            # Apple's built-in Python has an old Tk whose dialogs can crash
+            raise RuntimeError("old Tk")
         root = tk.Tk()
+    except Exception:
+        if sys.platform == "darwin":
+            print("(The file pickers need Python from python.org. Typing the paths works too;\n"
+                  " drag a folder or file from Finder into this window to paste its path.)\n")
+        image_folder = clean_typed_path(input("Paste the path to the image folder: "))
+        excel = clean_typed_path(input("Paste the path to the Excel file: "))
+        return image_folder or None, excel or None
+    try:
         root.withdraw()
         root.attributes("-topmost", True)
-        image_folder = filedialog.askdirectory(
-            title="Choose the folder with the JEOL images and their .txt files",
+        root.update()  # lets the dialogs come to the front on Mac
+        image_folder = _pick(
+            filedialog.askdirectory,
+            "Choose the folder with the JEOL images and their .txt files",
             initialdir=settings.get("image_folder") or os.path.expanduser("~"))
         if not image_folder:
             return None, None
-        excel = filedialog.askopenfilename(
-            title="Choose the Excel file with the SAMPLE, X-POS and Y-POS columns",
+        excel = _pick(
+            filedialog.askopenfilename,
+            "Choose the Excel file with the SAMPLE, X-POS and Y-POS columns",
             initialdir=os.path.dirname(settings.get("excel_file", "")) or image_folder,
             filetypes=[("Excel files", "*.xlsx *.xls *.xlsm"), ("All files", "*.*")])
-        root.destroy()
         return os.path.normpath(image_folder), (os.path.normpath(excel) if excel else None)
-    except Exception:
-        clean = lambda s: s.strip().strip('"').strip("'")  # noqa: E731
-        image_folder = clean(input("Paste the path to the image folder: "))
-        excel = clean(input("Paste the path to the Excel file: "))
-        return image_folder or None, excel or None
+    finally:
+        root.destroy()
+
+
+def open_folder(folder):
+    """Show a folder in Explorer (Windows), Finder (Mac) or the file manager (Linux)."""
+    try:
+        if hasattr(os, "startfile"):
+            os.startfile(folder)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", folder])
+        else:
+            subprocess.Popen(["xdg-open", folder])
+    except OSError:
+        pass  # nothing to open it with; the path is printed anyway
 
 
 def main():
@@ -779,8 +863,8 @@ def main():
     done = sum(ok for _, _, ok in results)
     out = os.path.join(image_folder, "labeled_images")
     print(f"\nDone: {done} of {len(results)} images labeled. Output: {out}")
-    if done and hasattr(os, "startfile") and os.path.isdir(out):
-        os.startfile(out)
+    if done and os.path.isdir(out):
+        open_folder(out)
 
 
 if __name__ == "__main__":
@@ -790,8 +874,4 @@ if __name__ == "__main__":
         print(f"\nERROR: {e}")
         if not isinstance(e, ValueError):
             traceback.print_exc()
-    if "--no-pause" not in sys.argv:
-        try:
-            input("\nPress Enter to close...")
-        except EOFError:
-            pass
+    _pause()

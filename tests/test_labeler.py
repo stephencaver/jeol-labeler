@@ -103,6 +103,41 @@ def test_find_images_all_formats_any_case_prefers_tif(tmp_path):
     assert jl.find_images(str(tmp_path), ["jpg", ".png"]) == ["C.png", "D.JPG", "F.jpg"]
 
 
+def test_find_images_skips_hidden_and_mac_dot_underscore_files(tmp_path):
+    for name in ["BSE19.tif", "._BSE19.tif", ".DS_Store", ".hidden.png"]:
+        (tmp_path / name).write_bytes(b"")
+    assert jl.find_images(str(tmp_path)) == ["BSE19.tif"]
+
+
+# ---------------------------------------------------------------- platform helpers
+
+def test_clean_typed_path_strips_quotes_and_spaces():
+    assert jl.clean_typed_path('  "C:\\Lab Data\\images"  ') == "C:\\Lab Data\\images"
+    assert jl.clean_typed_path("'/Users/lab/images' ") == "/Users/lab/images"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac/Linux Terminal escaping")
+def test_clean_typed_path_undoes_terminal_backslashes(tmp_path):
+    folder = tmp_path / "My Data (2)"
+    folder.mkdir()
+    dragged = str(folder).replace(" ", "\\ ").replace("(", "\\(").replace(")", "\\)") + " "
+    assert jl.clean_typed_path(dragged) == str(folder)
+
+
+def test_open_folder_uses_the_platform_file_browser(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(jl.os, "startfile", lambda f: calls.append(("startfile", f)), raising=False)
+    monkeypatch.setattr(jl.subprocess, "Popen", lambda cmd: calls.append(tuple(cmd)))
+    jl.open_folder(str(tmp_path))
+    assert calls == [("startfile", str(tmp_path))]
+
+    calls.clear()
+    monkeypatch.delattr(jl.os, "startfile")
+    monkeypatch.setattr(jl.sys, "platform", "darwin")
+    jl.open_folder(str(tmp_path))
+    assert calls == [("open", str(tmp_path))]
+
+
 # ---------------------------------------------------------------- names and labels
 
 @pytest.mark.parametrize("sample, image, expected", [
@@ -188,3 +223,27 @@ def test_end_to_end(tmp_path):
     out = images / "labeled_images"
     assert sorted(os.listdir(out)) == ["BSE9a_labeled.png", "BSE9b_labeled.png",
                                        "GC-2C_BSE19_labeled.png"]
+
+
+def test_pickers_show_their_title_as_a_message_on_mac(monkeypatch):
+    seen = []
+
+    def dialog(**options):
+        seen.append(options)
+        return "/picked"
+
+    monkeypatch.setattr(jl.sys, "platform", "darwin")
+    assert jl._pick(dialog, "Choose it", initialdir="/") == "/picked"
+    assert seen == [{"title": "Choose it", "message": "Choose it", "initialdir": "/"}]
+
+    def old_tk_dialog(**options):  # a Tk that doesn't know -message
+        if "message" in options:
+            raise RuntimeError('bad option "-message"')
+        return "/picked"
+
+    assert jl._pick(old_tk_dialog, "Choose it") == "/picked"
+
+    seen.clear()
+    monkeypatch.setattr(jl.sys, "platform", "win32")
+    jl._pick(dialog, "Choose it")
+    assert seen == [{"title": "Choose it"}]
