@@ -1,8 +1,10 @@
 """
 Convert every .bmp in a folder to .tif (lossless). The .bmp originals are kept.
 
-Double-click this file (or open it in IDLE and press F5) and pick the folder.
-From PowerShell you can also give the folder:  py convert_bmp_to_tif.py "C:\\path\\to\\folder"
+Windows: double-click this file (or open it in IDLE and press F5) and pick the folder.
+Mac: right-click this file, choose Open With > IDLE, then press F5.
+You can also give the folder:  py convert_bmp_to_tif.py "C:\\path\\to\\folder"  (PowerShell)
+                          or:  python3 convert_bmp_to_tif.py "/path/to/folder"  (Mac Terminal)
 """
 import importlib.util
 import os
@@ -21,7 +23,10 @@ def ensure_pillow():
     except subprocess.CalledProcessError:
         # Python installed for all users needs --user without admin rights
         subprocess.check_call(cmd + ["--user"])
-        import site
+    # pip may have used the per-user folder, which Python only searches if it existed
+    # at startup
+    import site
+    if site.ENABLE_USER_SITE is not False:
         site.addsitedir(site.getusersitepackages())
     importlib.invalidate_caches()
     print()
@@ -33,7 +38,9 @@ from PIL import Image  # noqa: E402
 
 
 def convert_folder(folder):
-    bmps = sorted(f for f in os.listdir(folder) if f.lower().endswith(".bmp"))
+    # skip hidden files, e.g. the "._name.bmp" copies a Mac leaves on USB sticks
+    bmps = sorted(f for f in os.listdir(folder)
+                  if f.lower().endswith(".bmp") and not f.startswith("."))
     if not bmps:
         print(f"No .bmp files in {folder}")
         return
@@ -62,7 +69,12 @@ if __name__ == "__main__":
             root = tk.Tk()
             root.withdraw()
             root.attributes("-topmost", True)
-            folder = filedialog.askdirectory(title="Choose the folder with .bmp files to convert")
+            root.update()
+            title = "Choose the folder with .bmp files to convert"
+            print(title + "...")
+            # Mac dialogs don't show their title, so show it as a message there
+            extra = {"message": title} if sys.platform == "darwin" else {}
+            folder = filedialog.askdirectory(title=title, **extra)
             root.destroy()
         if folder:
             convert_folder(os.path.normpath(folder))
@@ -71,4 +83,7 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"\nERROR: {e}")
     if "--no-pause" not in sys.argv:
-        input("\nPress Enter to close...")
+        try:
+            input("\nPress Enter to close...")
+        except EOFError:
+            pass

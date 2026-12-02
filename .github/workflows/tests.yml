@@ -8,8 +8,12 @@ on:
 
 jobs:
   test:
-    # The lab PCs run Windows with Python 3.14 from python.org, so test there.
-    runs-on: windows-latest
+    # The lab PCs run Windows with Python 3.14 from python.org; some users have Macs.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     env:
       MPLBACKEND: Agg   # no plot windows on the runner
     steps:
