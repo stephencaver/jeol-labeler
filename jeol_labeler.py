@@ -1,7 +1,7 @@
 """
-JEOL microprobe image labeler -- easy version
-=============================================
-Version 1.7.1 (2026-12-01)
+JEOL microprobe image labeler
+=============================
+Version 1.7.2 (2026-12-02)
 
 HOW TO USE
   Double-click this file (or open it in IDLE and press F5). It will:
@@ -12,27 +12,13 @@ HOW TO USE
     5. print a summary and open the output folder
 
   From PowerShell you can also skip the pickers:
-    py jeol_labeler_easy.py "C:\\path\\to\\images" "C:\\path\\to\\data.xlsx"
+    py jeol_labeler.py "C:\\path\\to\\images" "C:\\path\\to\\data.xlsx"
 
-Based on jeol_labeler_CSUformat.py. The functions ImageAnnotatorConfig,
-annotate_image and process_images keep their original names and arguments,
-so existing notebooks that import them still work.
-
-CHANGES FROM THE ORIGINAL
-  - Scale bar length fixed. The original drew it pixels * (pixels / microns)
-    long instead of `pixels` long, so it was the wrong length whenever the
-    bar wasn't exactly 1 pixel per micron. Point positions were not affected.
-  - The Excel file is read once instead of once per image.
-  - One bad image (missing .txt, missing metadata) is reported and skipped
-    instead of stopping the whole batch.
-  - Blank, numeric or mixed SAMPLE values no longer crash it.
-  - Image names containing extra dots or regex characters, e.g. "Grain.A(2).tif",
-    now match their .txt file and samples correctly.
-  - Column names match regardless of capitalisation, spaces, hyphens or
-    underscores, so X_POS, X-POS and "x pos" all work.
-  - The scale bar moves up if the default position would be off the image.
+The functions ImageAnnotatorConfig, annotate_image and process_images keep
+the names and arguments of the original lab script this was rewritten from.
 
 VERSION HISTORY
+  1.7.2  2026-12-02  Renamed from jeol_labeler_easy.py to jeol_labeler.py
   1.7.1  2026-12-01  Leader lines only where plain labels would actually overlap a label
                      or point; summary says which images got them
   1.7.0  2026-12-01  Crowded labels go in an ordered row beside the cluster with tidy
@@ -53,7 +39,7 @@ VERSION HISTORY
                      per-image summary, scale bar fix
 """
 
-__version__ = "1.7.1"
+__version__ = "1.7.2"
 
 import importlib.util
 import json

@@ -1,5 +1,5 @@
 """
-Tests for jeol_labeler_easy.py. All data is generated: fake JEOL images, .txt metadata
+Tests for jeol_labeler.py. All data is generated: fake JEOL images, .txt metadata
 files and Excel sheets laid out like real JEOL exports.
 
 Run from the repo root:  py -m pytest
@@ -15,7 +15,7 @@ from PIL import Image
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import jeol_labeler_easy as jl  # noqa: E402
+import jeol_labeler as jl  # noqa: E402
 
 W, H = 1280, 960
 BAR_PX, BAR_UM = 120, 100          # 1.2 px per micron

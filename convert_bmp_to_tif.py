@@ -4,10 +4,32 @@ Convert every .bmp in a folder to .tif (lossless). The .bmp originals are kept.
 Double-click this file (or open it in IDLE and press F5) and pick the folder.
 From PowerShell you can also give the folder:  py convert_bmp_to_tif.py "C:\\path\\to\\folder"
 """
+import importlib.util
 import os
+import subprocess
 import sys
 
-from PIL import Image
+
+def ensure_pillow():
+    """Install Pillow if it's missing (first run on a new computer)."""
+    if importlib.util.find_spec("PIL") is not None:
+        return
+    print("First-time setup: installing pillow (this takes a minute)...\n")
+    cmd = [sys.executable, "-m", "pip", "install", "pillow"]
+    try:
+        subprocess.check_call(cmd)
+    except subprocess.CalledProcessError:
+        # Python installed for all users needs --user without admin rights
+        subprocess.check_call(cmd + ["--user"])
+        import site
+        site.addsitedir(site.getusersitepackages())
+    importlib.invalidate_caches()
+    print()
+
+
+ensure_pillow()
+
+from PIL import Image  # noqa: E402
 
 
 def convert_folder(folder):
