@@ -1,7 +1,7 @@
 """
 JEOL microprobe image labeler
 =============================
-Version 1.9.0 (2026-12-09)
+Version 1.10.0 (2026-12-09)
 
 HOW TO USE
   Windows: double-click this file (or open it in IDLE and press F5).
@@ -24,6 +24,9 @@ The functions ImageAnnotatorConfig, annotate_image and process_images keep
 the names and arguments of the original lab script this was rewritten from.
 
 VERSION HISTORY
+  1.10.0 2026-12-09  Scale bar goes in a corner clear of the points and labels
+                     (bottom-left if clear), or along the bottom/top edge if every
+                     corner is crowded; SCALE_BAR_CORNER setting to fix one corner
   1.9.0  2026-12-09  Saves labeled_images/problems.txt listing every problem found:
                      skipped images, images with no points, points off their image
                      and data points that match no image (all of them, by name)
@@ -52,7 +55,7 @@ VERSION HISTORY
                      per-image summary, scale bar fix
 """
 
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 
 import importlib.util
 import json
@@ -75,6 +78,12 @@ LABEL_FONT_SIZE = 5      # points
 SHOW_LABEL_BOXES = False # white box behind each label
 LABEL_OUTLINE = False    # thin white outline around label text, helps on dark areas
 AVOID_OVERLAP = True     # put crowded labels in an ordered row with a line to each point
+
+# Scale bar: "auto" puts it in whichever corner is clear of points and labels
+# (bottom-left if that's clear). If every corner is crowded it slides along the bottom
+# or top edge to a clear spot. Or always use one corner: "bottom-left", "bottom-right",
+# "top-left" or "top-right".
+SCALE_BAR_CORNER = "auto"
 
 # Save a list of the problems found (skipped images, unmatched points...) as
 # problems.txt in the labeled_images folder
@@ -160,13 +169,17 @@ class ImageAnnotatorConfig:
                  font_size=5, font_thickness=2, scalebar_xy=None, scalebar_thickness=2,
                  suffix="[-_.]", meta_extension=".txt", Sample_ID='SAMPLE', xposition='X_POS',
                  yposition='Y_POS', short_labels=True, label_outline=False,
-                 scalebar_font_size=7, scalebar_box=True, avoid_overlap=True):
+                 scalebar_font_size=7, scalebar_box=True, avoid_overlap=True,
+                 scalebar_corner="auto"):
         """
         text_offset_x / text_offset_y are in points (1/72 inch) from the point to the
         label's corner: labels sit up and to the right, or up and to the left near the
         right edge. (The original measured them in image pixels from the label centre.)
-        scalebar_xy: left end of the scale bar in image pixels. None puts it in the
-        bottom-left corner whatever the image size.
+        scalebar_xy: left end of the scale bar in image pixels. None (the default)
+        places it automatically, see scalebar_corner.
+        scalebar_corner: "auto" puts the scale bar in a corner clear of points and
+        labels (bottom-left first), or along the bottom/top edge if no corner is clear;
+        "bottom-left", "bottom-right", "top-left" or "top-right" always use that corner.
         avoid_overlap: put labels of crowded points in an ordered row beside the
         cluster, each with a leader line to its point.
         """
@@ -191,6 +204,7 @@ class ImageAnnotatorConfig:
         self.scalebar_font_size = scalebar_font_size
         self.scalebar_box = scalebar_box
         self.avoid_overlap = avoid_overlap
+        self.scalebar_corner = scalebar_corner
 
 
 def named_color_to_rgb(name):
@@ -498,6 +512,86 @@ def callout_layout(xs, ys, widths, height, img_w, img_h, px_per_pt, offset=(3, 2
     return out
 
 
+SCALEBAR_CORNERS = ("bottom-left", "bottom-right", "top-left", "top-right")
+
+
+def label_boxes(layout, widths, height):
+    """Box (left, top, right, bottom) of each label placed by callout_layout."""
+    boxes = []
+    for d, w in zip(layout, widths):
+        left = {"left": d["x"], "right": d["x"] - w}.get(d["ha"], d["x"] - w / 2)
+        top = d["y"] - height if d["va"] == "bottom" else d["y"]
+        boxes.append((left, top, left + w, top + height))
+    return boxes
+
+
+def _segment_hits_box(p, q, box):
+    """True if the line from p to q passes through box (Liang-Barsky clipping)."""
+    (x0, y0), (x1, y1) = p, q
+    dx, dy = x1 - x0, y1 - y0
+    t0, t1 = 0.0, 1.0
+    for d, lo, hi, s in ((dx, box[0], box[2], x0), (dy, box[1], box[3], y0)):
+        if d == 0:
+            if not lo <= s <= hi:
+                return False
+            continue
+        a, b = (lo - s) / d, (hi - s) / d
+        t0, t1 = max(t0, min(a, b)), min(t1, max(a, b))
+        if t0 > t1:
+            return False
+    return True
+
+
+def scalebar_spot(block_w, block_h, img_w, img_h, xs, ys, boxes, leaders, px_per_pt,
+                  corner="auto"):
+    """
+    Choose where the scale bar (bar plus its text, a block_w x block_h box in image
+    pixels) goes so it keeps clear of the points, labels and leader lines.
+
+    corner: "auto" tries the four corners (bottom-left first), then other spots along
+    the bottom and top edges, and takes the first that is clear; if none is, the one
+    touching the fewest points, then the fewest labels and lines. Or name a corner
+    from SCALEBAR_CORNERS to always use it.
+
+    Returns (left, top, where, clashes): where is the corner name or "bottom"/"top"
+    for a spot along an edge; clashes is how many points, labels and lines are within
+    6 pt (about 2 mm) of the scale bar, 5 pt for labels and lines (0 when it is clear).
+    """
+    mx, my = img_w * 0.05, img_h * 0.06            # usual distance from the edges
+    lo_x, hi_x = min(mx, max(0, img_w - block_w)), max(0, img_w - mx - block_w)
+    hi_x = max(lo_x, hi_x)
+    top_y = min(my, max(0, img_h - block_h))
+    bottom_y = max(0, img_h - my - block_h)
+    corners = {"bottom-left": (lo_x, bottom_y), "bottom-right": (hi_x, bottom_y),
+               "top-left": (lo_x, top_y), "top-right": (hi_x, top_y)}
+    if corner != "auto":
+        spots = [(corner, *corners[corner])]
+    else:
+        spots = [(name, *corners[name]) for name in SCALEBAR_CORNERS]
+        steps = 20
+        for edge, ty in (("bottom", bottom_y), ("top", top_y)):
+            spots += [(edge, lo_x + (hi_x - lo_x) * k / steps, ty) for k in range(1, steps)]
+
+    point_room, label_room = 6 * px_per_pt, 5 * px_per_pt   # clear space kept around them
+
+    def clashes(left, top):
+        right, bottom = left + block_w, top + block_h
+        near = (left - point_room, top - point_room, right + point_room, bottom + point_room)
+        points = sum(near[0] < x < near[2] and near[1] < y < near[3] for x, y in zip(xs, ys))
+        near = (left - label_room, top - label_room, right + label_room, bottom + label_room)
+        others = sum(b[0] < near[2] and near[0] < b[2] and b[1] < near[3] and near[1] < b[3]
+                     for b in boxes)
+        others += sum(any(_segment_hits_box(p, q, near) for p, q in zip(line, line[1:]))
+                      for line in leaders if line)
+        return points, others
+
+    best = min(((clashes(left, top), n, name, left, top)
+                for n, (name, left, top) in enumerate(spots)),
+               key=lambda s: (s[0], s[1]))
+    (points, others), _, where, left, top = best
+    return left, top, where, points + others
+
+
 def label_image(image_folder, image_file_name, data, config=None, plot_result=False,
                 save_fig="pdf", show_bbox=True, borrow_from=None):
     """
@@ -574,23 +668,8 @@ def label_image(image_folder, image_file_name, data, config=None, plot_result=Fa
         # image pixels per typographic point, to place things a fixed size from a point
         px_per_pt = width / (ax.get_window_extent().width * 72 / fig.dpi)
 
-        # Scale bar: bar_pixels long, representing bar_microns
-        bar_len = meta["bar_pixels"]
-        if config.scalebar_xy is None:
-            bx, by = width * 0.05, height * 0.94
-        else:
-            bx, by = config.scalebar_xy
-            if by > height - 10:
-                by = int(height * 0.93)
-        ax.plot([bx, bx + bar_len], [by, by], color=bar_color, linewidth=config.scalebar_thickness,
-                solid_capstyle="butt", zorder=6)  # drawn above the label's box
-        bar_label = f"{meta['bar_microns']:g} \u00B5m"
-        st = ax.text(bx + bar_len / 2, by - 4 * px_per_pt, bar_label, fontsize=config.scalebar_font_size,
-                     color=bar_text_color, fontweight="bold", ha="center", va="bottom", zorder=5)
-        if config.scalebar_box:
-            st.set_bbox(dict(facecolor="white", alpha=0.7, edgecolor="none"))
-
         ax.scatter(x, y, s=config.point_size, color=point_color, zorder=3)
+        boxes, leaders = [], []
         texts = []
         for i in range(len(pts)):
             sample = pts[S].iloc[i]
@@ -627,6 +706,38 @@ def label_image(image_folder, image_file_name, data, config=None, plot_result=Fa
                     lx, ly = zip(*d["leader"])
                     ax.plot(lx, ly, color=text_color, linewidth=0.4, zorder=2.5,
                             solid_joinstyle="round", solid_capstyle="round")
+            boxes = label_boxes(layout, widths, text_h)
+            leaders = [d["leader"] for d in layout]
+
+        # Scale bar: bar_pixels long, representing bar_microns, with its length written
+        # above it. Placed last, in a corner (or along an edge) clear of points and labels.
+        bar_len = meta["bar_pixels"]
+        bar_label = f"{meta['bar_microns']:g} µm"
+        st = ax.text(0, 0, bar_label, fontsize=config.scalebar_font_size,
+                     color=bar_text_color, fontweight="bold", ha="center", va="bottom", zorder=5)
+        if config.scalebar_box:
+            st.set_bbox(dict(facecolor="white", alpha=0.7, edgecolor="none"))
+        rise = 4 * px_per_pt                                 # text baseline above the bar
+        if config.scalebar_xy is None:
+            px_per_display = width / ax.get_window_extent().width
+            ext = st.get_window_extent(fig.canvas.get_renderer())
+            box_pad = 0.3 * config.scalebar_font_size * px_per_pt   # the white box's margin
+            text_w = ext.width * px_per_display + 2 * box_pad
+            text_h = ext.height * px_per_display + box_pad
+            half = config.scalebar_thickness / 2 * px_per_pt
+            block_w, block_h = max(bar_len, text_w), rise + text_h + half
+            left, top, where, clash = scalebar_spot(
+                block_w, block_h, width, height, list(x), list(y), boxes, leaders, px_per_pt,
+                config.scalebar_corner)
+            bx, by = left + (block_w - bar_len) / 2, top + block_h - half
+            result["scalebar"], result["scalebar_clash"] = where, clash
+        else:
+            bx, by = config.scalebar_xy
+            if by > height - 10:
+                by = int(height * 0.93)
+        ax.plot([bx, bx + bar_len], [by, by], color=bar_color, linewidth=config.scalebar_thickness,
+                solid_capstyle="butt", zorder=6)  # drawn above the label's box
+        st.set_position((bx + bar_len / 2, by - rise))
 
         out_folder = os.path.join(image_folder, "labeled_images")
         os.makedirs(out_folder, exist_ok=True)
@@ -743,7 +854,7 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
 
     S = config.Sample_ID
     results = []
-    skipped, no_points, outside = [], [], []      # for problems.txt
+    skipped, no_points, outside, crowded_bar = [], [], [], []   # for problems.txt
     named = pd.Series(False, index=data.index)   # SAMPLE names an image in the folder
     tried = pd.Series(False, index=data.index)   # tried on a lettered image
     drawn = pd.Series(False, index=data.index)   # actually drawn somewhere
@@ -771,6 +882,12 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
             if r.get("crowded"):
                 c = r["crowded"]
                 parts.append(f"{c} crowded group{'s' if c != 1 else ''} given leader lines")
+            if r.get("scalebar_clash"):
+                spot = r["scalebar"] + ("" if "-" in r["scalebar"] else " edge")
+                note = (f"scale bar ({spot}) is close to {r['scalebar_clash']} "
+                        "point(s), labels or lines: no clear spot")
+                parts.append(note)
+                crowded_bar.append(f"{name}: {note}")
             if parts:
                 msg = "; ".join(parts)
             else:
@@ -804,6 +921,9 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
             ("Images skipped (not labeled):", skipped),
             ("Images with no matching points (labeled with the scale bar only):", no_points),
             ("Points outside their image (not drawn; wrong image or stage position?):", outside),
+            ("Images where the scale bar couldn't avoid every point or label "
+             "(set SCALE_BAR_CORNER at the top of jeol_labeler.py to choose a corner):",
+             crowded_bar),
             ("Data points whose SAMPLE doesn't match any image name:",
              data.loc[no_image, S].tolist()),
             ("Points tried on lettered images but outside all of them:",
@@ -929,7 +1049,8 @@ def main():
                              config=ImageAnnotatorConfig(font_size=LABEL_FONT_SIZE,
                                                          short_labels=SHORT_LABELS,
                                                          label_outline=LABEL_OUTLINE,
-                                                         avoid_overlap=AVOID_OVERLAP),
+                                                         avoid_overlap=AVOID_OVERLAP,
+                                                         scalebar_corner=SCALE_BAR_CORNER),
                              save_fig=SAVE_AS, show_bbox=SHOW_LABEL_BOXES,
                              save_problems=SAVE_PROBLEM_LIST)
 

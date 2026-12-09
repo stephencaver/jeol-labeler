@@ -279,3 +279,72 @@ def test_pickers_show_their_title_as_a_message_on_mac(monkeypatch):
     monkeypatch.setattr(jl.sys, "platform", "win32")
     jl._pick(dialog, "Choose it")
     assert seen == [{"title": "Choose it"}]
+
+
+# ---------------------------------------------------------------- scale bar placement
+
+BAR_BLOCK = (150, 50)   # scale bar plus its text, in image pixels
+
+
+def _spot(xs, ys, boxes=(), leaders=(), corner="auto"):
+    return jl.scalebar_spot(*BAR_BLOCK, W, H, xs, ys, list(boxes), list(leaders), 2.8, corner)
+
+
+def _inside(xs, ys, left, top):
+    return [left <= x <= left + BAR_BLOCK[0] and top <= y <= top + BAR_BLOCK[1]
+            for x, y in zip(xs, ys)]
+
+
+def test_scale_bar_stays_bottom_left_when_clear():
+    left, top, where, clash = _spot([600], [400])
+    assert (where, clash) == ("bottom-left", 0)
+    assert left < W / 2 and top > H / 2
+
+
+def test_scale_bar_moves_to_a_clear_corner():
+    # points in the bottom-left corner: the bar goes bottom-right instead
+    xs, ys = [80, 120, 150], [880, 890, 900]
+    left, top, where, clash = _spot(xs, ys)
+    assert (where, clash) == ("bottom-right", 0)
+    assert not any(_inside(xs, ys, left, top))
+    # both bottom corners taken: top-left
+    xs, ys = xs + [W - 100, W - 150], ys + [880, 900]
+    assert _spot(xs, ys)[2:] == ("top-left", 0)
+
+
+def test_scale_bar_avoids_labels_and_leader_lines():
+    label = (60, 870, 200, 890)                          # a label in the bottom-left corner
+    assert _spot([], [], boxes=[label])[2] == "bottom-right"
+    line = [(W - 300, 400), (W - 120, 900)]              # a leader line through bottom-right
+    assert _spot([], [], boxes=[label], leaders=[line])[2] == "top-left"
+
+
+def test_scale_bar_uses_an_edge_when_every_corner_is_crowded():
+    xs = [100, W - 100, 100, W - 100]
+    ys = [H - 80, H - 80, 80, 80]
+    left, top, where, clash = _spot(xs, ys)
+    assert where in ("bottom", "top") and clash == 0
+    assert not any(_inside(xs, ys, left, top))
+
+
+def test_scale_bar_reports_when_nothing_is_clear():
+    xs = [x for x in range(0, W, 40) for _ in (0, 1)]
+    ys = [y for _ in range(0, W, 40) for y in (H - 70, 70)]
+    assert _spot(xs, ys)[3] > 0
+
+
+def test_scale_bar_corner_can_be_fixed():
+    left, top, where, clash = _spot([80], [890], corner="bottom-left")
+    assert where == "bottom-left" and clash == 1
+
+
+def test_scale_bar_clear_of_points_in_a_rendered_image(tmp_path):
+    make_image(tmp_path, "BSE1", 30.0, 20.0)
+    pixels = [(70 + 20 * i, 880 + 10 * (i % 3)) for i in range(6)]      # bottom-left crowd
+    rows = [(f"Un {i}  A_BSE1_grt{i}", *stage_for_pixel(px, py, 30.0, 20.0))
+            for i, (px, py) in enumerate(pixels)]
+    path = tmp_path / "data.xlsx"
+    write_jeol_excel(path, rows)
+    data, _ = jl.load_data(str(path))
+    r = jl.label_image(str(tmp_path), "BSE1.tif", data, save_fig="png", show_bbox=False)
+    assert r["scalebar"] != "bottom-left" and r["scalebar_clash"] == 0
