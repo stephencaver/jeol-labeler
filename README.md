@@ -143,6 +143,11 @@ sticks) are ignored.
 - Column names match regardless of capitalisation, spaces, hyphens or underscores, so
   `X_POS`, `X-POS` and `x pos` all work.
 - The scale bar moves up if the default position would be off the image.
+- The scale bar keeps clear of the points and labels: it goes in the bottom-left
+  corner if that's clear, otherwise another clear corner, otherwise a clear spot
+  along the bottom or top edge. Images where nothing is clear are listed in
+  `problems.txt`. Set `SCALE_BAR_CORNER` at the top of the file to always use one
+  corner instead.
 
 ## Development
 
