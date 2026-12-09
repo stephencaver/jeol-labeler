@@ -1,7 +1,7 @@
 """
 JEOL microprobe image labeler
 =============================
-Version 1.8.0 (2026-12-02)
+Version 1.9.0 (2026-12-09)
 
 HOW TO USE
   Windows: double-click this file (or open it in IDLE and press F5).
@@ -13,6 +13,7 @@ HOW TO USE
     3. ask for the Excel file with SAMPLE, X_POS and Y_POS columns
     4. label every image and save it in a "labeled_images" subfolder
     5. print a summary and open the output folder
+    6. save a list of every problem it found in labeled_images/problems.txt
 
   From PowerShell (Windows) you can also skip the pickers:
     py jeol_labeler.py "C:\\path\\to\\images" "C:\\path\\to\\data.xlsx"
@@ -23,6 +24,9 @@ The functions ImageAnnotatorConfig, annotate_image and process_images keep
 the names and arguments of the original lab script this was rewritten from.
 
 VERSION HISTORY
+  1.9.0  2026-12-09  Saves labeled_images/problems.txt listing every problem found:
+                     skipped images, images with no points, points off their image
+                     and data points that match no image (all of them, by name)
   1.8.0  2026-12-02  Works on Mac: pickers say what to choose, the output folder opens
                      in Finder, Mac "._" copies of images are ignored. First-run
                      package install works without admin rights and explains what to
@@ -48,7 +52,7 @@ VERSION HISTORY
                      per-image summary, scale bar fix
 """
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 import importlib.util
 import json
@@ -58,6 +62,7 @@ import subprocess
 import sys
 import sysconfig
 import traceback
+from datetime import datetime
 
 # ------------------------------------------------------------------
 # Settings you might want to change
@@ -70,6 +75,10 @@ LABEL_FONT_SIZE = 5      # points
 SHOW_LABEL_BOXES = False # white box behind each label
 LABEL_OUTLINE = False    # thin white outline around label text, helps on dark areas
 AVOID_OVERLAP = True     # put crowded labels in an ordered row with a line to each point
+
+# Save a list of the problems found (skipped images, unmatched points...) as
+# problems.txt in the labeled_images folder
+SAVE_PROBLEM_LIST = True
 
 # Image formats to label (capitals don't matter). If the same image is saved in
 # more than one format, e.g. GrainA.tif and GrainA.jpg, the one listed first is used.
@@ -538,6 +547,7 @@ def label_image(image_folder, image_file_name, data, config=None, plot_result=Fa
         "outside": int((is_own & ~inside).sum()),
         "borrowed": int((~is_own & inside).sum()),
         "tried": int((~is_own).sum()),
+        "outside_names": pts.loc[is_own & ~inside, S].tolist(),
     }
     # Only points inside the photo are drawn; the rest are reported in the summary
     pts, x, y = pts[inside], x[inside], y[inside]
@@ -643,23 +653,67 @@ def annotate_image(image_path, data_path, data_table_name, sheet_name, image_fil
     return label_image(image_path, image_file_name, data, config, plot_result, save_fig, show_bbox)
 
 
+PROBLEMS_FILE = "problems.txt"
+
+
+def write_problem_list(image_path, excel_path, sections, error=None):
+    """
+    Save problems.txt in the labeled_images folder. sections is a list of
+    (heading, [lines]); empty sections are left out. Returns the file's path, or None
+    if it couldn't be saved (that is printed, never raised: the images matter more).
+    """
+    out_folder = os.path.join(image_path, "labeled_images")
+    path = os.path.join(out_folder, PROBLEMS_FILE)
+    sections = [(h, lines) for h, lines in sections if lines]
+    text = [f"JEOL image labeler v{__version__}, run {datetime.now():%Y-%m-%d %H:%M}",
+            f"Images: {image_path}",
+            f"Excel:  {excel_path}",
+            ""]
+    if error:
+        text += ["The run stopped before labeling any images:", f"  {error}", ""]
+    if sections:
+        total = sum(len(lines) for _, lines in sections)
+        text += [f"{total} problem{'s' if total != 1 else ''} found.", ""]
+        for heading, lines in sections:
+            text.append(heading)
+            text += ["  " + line for line in lines]
+            text.append("")
+    elif not error:
+        text += ["No problems found: every image was labeled and every data point was drawn."]
+    try:
+        os.makedirs(out_folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8-sig") as f:  # -sig so Notepad shows \u00b5 etc. right
+            f.write("\n".join(text).rstrip() + "\n")
+    except OSError as e:
+        print(f"\n(Couldn't save {PROBLEMS_FILE}: {e}. Is it open in another program?)")
+        return None
+    return path
+
+
 def process_images(image_path, data_path, data_table, sheet_name=None, config=ImageAnnotatorConfig(),
-                   image_extension=None, plot_result=False, save_fig='pdf', show_bbox=False):
+                   image_extension=None, plot_result=False, save_fig='pdf', show_bbox=False,
+                   save_problems=True):
     """
     Label every image in a folder. Same arguments as the original; sheet_name and
     image_extension may now be left as None to detect them automatically.
+    save_problems: also save labeled_images/problems.txt listing what went wrong.
     Returns a list of (image name, status message, ok) tuples.
     """
     excel_path = os.path.join(data_path, data_table)
-    data, used_sheet = load_data(excel_path, sheet_name, config)
-    print(f"Data: {os.path.basename(excel_path)}, sheet '{used_sheet}', "
-          f"headers on row {data.attrs.get('header_row', 1)} ({len(data)} points)")
+    try:
+        data, used_sheet = load_data(excel_path, sheet_name, config)
+        print(f"Data: {os.path.basename(excel_path)}, sheet '{used_sheet}', "
+              f"headers on row {data.attrs.get('header_row', 1)} ({len(data)} points)")
 
-    images = find_images(image_path, image_extension, config.meta_extension)
-    if not images:
-        raise ValueError(
-            f"No image files found in\n  {image_path}"
-        )
+        images = find_images(image_path, image_extension, config.meta_extension)
+        if not images:
+            raise ValueError(
+                f"No image files found in\n  {image_path}"
+            )
+    except Exception as e:
+        if save_problems and os.path.isdir(image_path):
+            write_problem_list(image_path, excel_path, [], error=str(e).replace("\n", "\n  "))
+        raise
     print(f"Images: {len(images)} in {image_path}")
     exts = IMAGE_EXTENSIONS if image_extension is None else (
         [image_extension] if isinstance(image_extension, str) else image_extension)
@@ -689,6 +743,7 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
 
     S = config.Sample_ID
     results = []
+    skipped, no_points, outside = [], [], []      # for problems.txt
     named = pd.Series(False, index=data.index)   # SAMPLE names an image in the folder
     tried = pd.Series(False, index=data.index)   # tried on a lettered image
     drawn = pd.Series(False, index=data.index)   # actually drawn somewhere
@@ -709,6 +764,7 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
                 p = f"{r['matched']} point{'s' if r['matched'] != 1 else ''}"
                 if r["outside"]:
                     p += f", {r['outside']} outside the image (not drawn; wrong image or stage position?)"
+                    outside += [f"{name}: {sample}" for sample in r["outside_names"]]
                 parts.append(p)
             if r["tried"]:
                 parts.append(f"{r['borrowed']} of {r['tried']} {parent} points fall inside")
@@ -719,13 +775,16 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
                 msg = "; ".join(parts)
             else:
                 msg = f"no matching points (SAMPLE names should contain '{base}_', '{base}-' or '{base}.')"
+                no_points.append(f"{name}: {msg}")
             results.append((name, msg, bool(r["matched"] or r["borrowed"])))
         except FileNotFoundError:
             msg = f"SKIPPED: no {base}{config.meta_extension} next to the image"
             results.append((name, msg, False))
+            skipped.append(f"{name}: no {base}{config.meta_extension} next to the image")
         except Exception as e:  # keep going with the other images
             msg = f"SKIPPED: {e}"
             results.append((name, msg, False))
+            skipped.append(f"{name}: {e}")
         print(f"{prefix}: {msg}")
 
     def _list(rows):
@@ -739,6 +798,19 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
     if not_placed.any():
         print(f"\n{int(not_placed.sum())} point(s) were tried on lettered images but fall outside "
               f"all of them: {_list(not_placed)}")
+
+    if save_problems:
+        path = write_problem_list(image_path, excel_path, [
+            ("Images skipped (not labeled):", skipped),
+            ("Images with no matching points (labeled with the scale bar only):", no_points),
+            ("Points outside their image (not drawn; wrong image or stage position?):", outside),
+            ("Data points whose SAMPLE doesn't match any image name:",
+             data.loc[no_image, S].tolist()),
+            ("Points tried on lettered images but outside all of them:",
+             data.loc[not_placed, S].tolist()),
+        ])
+        if path:
+            print(f"\nProblems listed in {path}")
     return results
 
 
@@ -858,12 +930,13 @@ def main():
                                                          short_labels=SHORT_LABELS,
                                                          label_outline=LABEL_OUTLINE,
                                                          avoid_overlap=AVOID_OVERLAP),
-                             save_fig=SAVE_AS, show_bbox=SHOW_LABEL_BOXES)
+                             save_fig=SAVE_AS, show_bbox=SHOW_LABEL_BOXES,
+                             save_problems=SAVE_PROBLEM_LIST)
 
     done = sum(ok for _, _, ok in results)
     out = os.path.join(image_folder, "labeled_images")
     print(f"\nDone: {done} of {len(results)} images labeled. Output: {out}")
-    if done and os.path.isdir(out):
+    if os.path.isdir(out):  # images and/or problems.txt
         open_folder(out)
 
 

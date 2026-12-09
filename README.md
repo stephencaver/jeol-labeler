@@ -14,7 +14,11 @@ Whichever computer you use, the labeler asks for the folder of images, then the 
 export. The first run installs the packages it needs (pandas, matplotlib, openpyxl),
 which takes a minute and needs the internet. Labeled images are saved in a
 `labeled_images` folder inside the image folder, which opens when it's done, and the
-window prints a summary of every image.
+window prints a summary of every image. Everything that went wrong (skipped images,
+images with no points, points off their image, and every spreadsheet point that
+matches no image, listed in full) is also saved as `problems.txt` in the
+`labeled_images` folder, so you can keep it or work through it later. It's replaced on
+every run.
 
 ### Windows
 
@@ -96,6 +100,7 @@ the `"` quotes into curly ones, which Python won't read.
 | `SHOW_LABEL_BOXES` | `False` | white box behind labels |
 | `LABEL_OUTLINE` | `False` | thin white outline, for labels over dark grains |
 | `AVOID_OVERLAP` | `True` | crowded points get labels in an ordered row with leader lines |
+| `SAVE_PROBLEM_LIST` | `True` | save `labeled_images/problems.txt` listing the problems found |
 | `IMAGE_EXTENSIONS` | tif, tiff, bmp, png, jpg, jpeg | the first listed wins if an image exists in two formats |
 
 Colors, point size and the rest are in `ImageAnnotatorConfig`.

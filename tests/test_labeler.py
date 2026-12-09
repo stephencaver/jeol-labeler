@@ -222,7 +222,39 @@ def test_end_to_end(tmp_path):
 
     out = images / "labeled_images"
     assert sorted(os.listdir(out)) == ["BSE9a_labeled.png", "BSE9b_labeled.png",
-                                       "GC-2C_BSE19_labeled.png"]
+                                       "GC-2C_BSE19_labeled.png", "problems.txt"]
+
+    problems = (out / "problems.txt").read_text(encoding="utf-8-sig")
+    assert "4 problems found." in problems
+    assert "NoMeta.tif: no NoMeta.txt next to the image" in problems
+    assert "GC-2C_BSE19.tif: Un 53  GC-2C_BSE19_grt109" in problems
+    assert "\n  Un 12  FOO_BSE5_grt1\n" in problems
+    assert "\n  Un 29  17WM4_BSE9_grt45\n" in problems
+
+
+def test_problem_list_says_when_there_are_none(tmp_path):
+    make_image(tmp_path, "BSE19", 30.0, 20.0)
+    write_jeol_excel(tmp_path / "data.xlsx", [("Un 1  BSE19_grt1", *stage_for_pixel(400, 300, 30.0, 20.0))])
+    jl.process_images(str(tmp_path), str(tmp_path), "data.xlsx", save_fig="png")
+    text = (tmp_path / "labeled_images" / "problems.txt").read_text(encoding="utf-8-sig")
+    assert "No problems found" in text
+
+    jl.process_images(str(tmp_path), str(tmp_path), "data.xlsx", save_fig="png",
+                      save_problems=False)  # turned off: nothing new written
+    os.remove(tmp_path / "labeled_images" / "problems.txt")
+    jl.process_images(str(tmp_path), str(tmp_path), "data.xlsx", save_fig="png",
+                      save_problems=False)
+    assert not (tmp_path / "labeled_images" / "problems.txt").exists()
+
+
+def test_problem_list_records_an_error_that_stops_the_run(tmp_path):
+    make_image(tmp_path, "BSE19", 30.0, 20.0)
+    write_jeol_excel(tmp_path / "data.xlsx", [], x_col="EAST")  # no X-POS column
+    with pytest.raises(ValueError):
+        jl.process_images(str(tmp_path), str(tmp_path), "data.xlsx", save_fig="png")
+    text = (tmp_path / "labeled_images" / "problems.txt").read_text(encoding="utf-8-sig")
+    assert "The run stopped before labeling any images" in text
+    assert "X" in text.split("stopped", 1)[1]
 
 
 def test_pickers_show_their_title_as_a_message_on_mac(monkeypatch):
