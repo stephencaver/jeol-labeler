@@ -94,7 +94,7 @@ the `"` quotes into curly ones, which Python won't read.
 
 | Setting | Default | |
 |---|---|---|
-| `SAVE_AS` | `"pdf"` | `"pdf"`, `"png"`, `"tif"` or `"pdf&tif"` |
+| `SAVE_AS` | `"png"` | `"png"`, `"pdf"` or `"tif"`; join with `&` to save several at once, e.g. `"png&pdf"` |
 | `SHORT_LABELS` | `True` | `grt108` instead of the full SAMPLE name |
 | `LABEL_FONT_SIZE` | `5` | points |
 | `SHOW_LABEL_BOXES` | `False` | white box behind labels |
@@ -112,7 +112,7 @@ Colors, point size and the rest are in `ImageAnnotatorConfig`.
 | `no matching points` | No SAMPLE name contains this image's name. Expected for overview/macro images. |
 | `N outside the image` | The point names this image but its stage position is off the image: wrong image, or a typo in X/Y. |
 | `SKIPPED: no X.txt next to the image` | The JEOL metadata file is missing or named differently. |
-| `can't save … Is it open in a PDF viewer` | Close the earlier output (or wait for Dropbox) and run again. |
+| `can't save … Is it open in another program` | Close the earlier output (or wait for Dropbox) and run again. |
 | `didn't match any image name` | Points in the spreadsheet with no image in the folder. |
 | `Couldn't install pandas, …` | The first-run install failed. Check the internet connection and run again; the message gives the command to install them by hand. |
 | `The file pickers need Python from python.org` | Mac only: this Python can't show pickers. Paste or drag in the paths, or install Python from python.org. |

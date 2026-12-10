@@ -1,7 +1,7 @@
 """
 JEOL microprobe image labeler
 =============================
-Version 1.10.0 (2026-12-09)
+Version 1.11.0 (2026-12-09)
 
 HOW TO USE
   Windows: double-click this file (or open it in IDLE and press F5).
@@ -24,6 +24,9 @@ The functions ImageAnnotatorConfig, annotate_image and process_images keep
 the names and arguments of the original lab script this was rewritten from.
 
 VERSION HISTORY
+  1.11.0 2026-12-09  Saves PNG by default (was PDF). SAVE_AS = "png&pdf" saves both;
+                     any of png, pdf, tif can be joined with &. A mistyped SAVE_AS
+                     stops the run with a message saying what to type
   1.10.0 2026-12-09  Scale bar goes in a corner clear of the points and labels
                      (bottom-left if clear), or along the bottom/top edge if every
                      corner is crowded; SCALE_BAR_CORNER setting to fix one corner
@@ -55,7 +58,7 @@ VERSION HISTORY
                      per-image summary, scale bar fix
 """
 
-__version__ = "1.10.0"
+__version__ = "1.11.0"
 
 import importlib.util
 import json
@@ -70,7 +73,7 @@ from datetime import datetime
 # ------------------------------------------------------------------
 # Settings you might want to change
 # ------------------------------------------------------------------
-SAVE_AS = "pdf"          # "pdf", "png", "tif", or "pdf&tif"
+SAVE_AS = "png"          # "png", "pdf" or "tif"; join with & to save several, e.g. "png&pdf"
 
 # Labels
 SHORT_LABELS = True      # "Un 53 GC-2C_BSE19_grt108" -> "grt108" (the part after the image name)
@@ -592,8 +595,31 @@ def scalebar_spot(block_w, block_h, img_w, img_h, xs, ys, boxes, leaders, px_per
     return left, top, where, points + others
 
 
+OUTPUT_FORMATS = ("png", "pdf", "tif")
+
+
+def output_formats(save_as):
+    """
+    Turn the SAVE_AS setting into a list of file types: "png" -> ["png"],
+    "png&pdf" -> ["png", "pdf"]. Capitals, dots, spaces, commas and + are allowed.
+    """
+    parts = [p.strip().lstrip(".").lower() for p in re.split(r"[&,+\s]+", str(save_as or ""))]
+    formats = []
+    for p in parts:
+        p = {"tiff": "tif"}.get(p, p)
+        if p and p not in formats:
+            formats.append(p)
+    bad = [p for p in formats if p not in OUTPUT_FORMATS]
+    if bad or not formats:
+        raise ValueError(
+            f'SAVE_AS = "{save_as}" isn\'t a file type this can save. At the top of '
+            'jeol_labeler.py set it to "png", "pdf" or "tif", or join them with & to '
+            'save several, e.g. "png&pdf".')
+    return formats
+
+
 def label_image(image_folder, image_file_name, data, config=None, plot_result=False,
-                save_fig="pdf", show_bbox=True, borrow_from=None):
+                save_fig="png", show_bbox=True, borrow_from=None):
     """
     Label one image using already-loaded data (from load_data / prepare_data).
 
@@ -741,14 +767,13 @@ def label_image(image_folder, image_file_name, data, config=None, plot_result=Fa
 
         out_folder = os.path.join(image_folder, "labeled_images")
         os.makedirs(out_folder, exist_ok=True)
-        formats = {"pdf&tif": ["tif", "pdf"]}.get(save_fig, [save_fig])
-        for fmt in formats:
+        for fmt in output_formats(save_fig):
             out_file = os.path.join(out_folder, f"{base}_labeled.{fmt}")
             try:
                 fig.savefig(out_file, dpi=300, bbox_inches="tight", pad_inches=0)
             except PermissionError:
                 raise PermissionError(
-                    f"can't save {os.path.basename(out_file)}. Is it open in a PDF viewer "
+                    f"can't save {os.path.basename(out_file)}. Is it open in another program "
                     "or being synced? Close it and run again.") from None
         if plot_result:
             plt.show()
@@ -758,7 +783,7 @@ def label_image(image_folder, image_file_name, data, config=None, plot_result=Fa
 
 
 def annotate_image(image_path, data_path, data_table_name, sheet_name, image_file_name,
-                   config=ImageAnnotatorConfig(), plot_result=True, save_fig='pdf', show_bbox=True):
+                   config=ImageAnnotatorConfig(), plot_result=True, save_fig='png', show_bbox=True):
     """Original interface: label one image, reading the Excel file itself."""
     data, _ = load_data(os.path.join(data_path, data_table_name), sheet_name, config)
     return label_image(image_path, image_file_name, data, config, plot_result, save_fig, show_bbox)
@@ -802,7 +827,7 @@ def write_problem_list(image_path, excel_path, sections, error=None):
 
 
 def process_images(image_path, data_path, data_table, sheet_name=None, config=ImageAnnotatorConfig(),
-                   image_extension=None, plot_result=False, save_fig='pdf', show_bbox=False,
+                   image_extension=None, plot_result=False, save_fig='png', show_bbox=False,
                    save_problems=True):
     """
     Label every image in a folder. Same arguments as the original; sheet_name and
@@ -812,6 +837,7 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
     """
     excel_path = os.path.join(data_path, data_table)
     try:
+        formats = output_formats(save_fig)
         data, used_sheet = load_data(excel_path, sheet_name, config)
         print(f"Data: {os.path.basename(excel_path)}, sheet '{used_sheet}', "
               f"headers on row {data.attrs.get('header_row', 1)} ({len(data)} points)")
@@ -826,6 +852,7 @@ def process_images(image_path, data_path, data_table, sheet_name=None, config=Im
             write_problem_list(image_path, excel_path, [], error=str(e).replace("\n", "\n  "))
         raise
     print(f"Images: {len(images)} in {image_path}")
+    print(f"Saving as: {' and '.join(f.upper() for f in formats)}")
     exts = IMAGE_EXTENSIONS if image_extension is None else (
         [image_extension] if isinstance(image_extension, str) else image_extension)
     exts = [("." + e.lstrip(".")).lower() for e in exts]

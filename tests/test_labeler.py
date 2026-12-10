@@ -348,3 +348,33 @@ def test_scale_bar_clear_of_points_in_a_rendered_image(tmp_path):
     data, _ = jl.load_data(str(path))
     r = jl.label_image(str(tmp_path), "BSE1.tif", data, save_fig="png", show_bbox=False)
     assert r["scalebar"] != "bottom-left" and r["scalebar_clash"] == 0
+
+
+def test_output_formats_reads_the_save_as_setting():
+    assert jl.SAVE_AS == "png"
+    assert jl.output_formats("png") == ["png"]
+    assert jl.output_formats("png&pdf") == ["png", "pdf"]
+    assert jl.output_formats(" PNG & .pdf ") == ["png", "pdf"]
+    assert jl.output_formats("pdf&tif") == ["pdf", "tif"]
+    assert jl.output_formats("tiff,png+png") == ["tif", "png"]
+    for bad in ["", "jpeg", "png&docx"]:
+        with pytest.raises(ValueError, match="SAVE_AS"):
+            jl.output_formats(bad)
+
+
+def test_png_and_pdf_are_saved_together(tmp_path):
+    make_image(tmp_path, "BSE19", 30.0, 20.0)
+    write_jeol_excel(tmp_path / "data.xlsx", [("Un 1  BSE19_grt1", *stage_for_pixel(400, 300, 30.0, 20.0))])
+    jl.process_images(str(tmp_path), str(tmp_path), "data.xlsx", save_fig="png&pdf")
+    out = tmp_path / "labeled_images"
+    assert sorted(os.listdir(out)) == ["BSE19_labeled.pdf", "BSE19_labeled.png", "problems.txt"]
+    assert (out / "BSE19_labeled.png").read_bytes()[:4] == b"\x89PNG"
+    assert (out / "BSE19_labeled.pdf").read_bytes()[:4] == b"%PDF"
+
+
+def test_a_mistyped_save_as_stops_before_labeling(tmp_path):
+    make_image(tmp_path, "BSE19", 30.0, 20.0)
+    write_jeol_excel(tmp_path / "data.xlsx", [("Un 1  BSE19_grt1", *stage_for_pixel(400, 300, 30.0, 20.0))])
+    with pytest.raises(ValueError, match='"png&pdf"'):
+        jl.process_images(str(tmp_path), str(tmp_path), "data.xlsx", save_fig="pnf")
+    assert os.listdir(tmp_path / "labeled_images") == ["problems.txt"]
